@@ -1498,7 +1498,27 @@ class MexxzBuggerApp(ctk.CTk):
                 by_ip[ip] = serial
         devices = deduped
 
-        newly = [s for s, i in devices.items() if i["state"] == "device" and s not in self.known_devices]
+        # Also include saved/cached devices as "offline" (just like Android_Dex) so paired phones always appear
+        seen_models = {info["model"] for info in devices.values() if info["model"] != "Android Phone"}
+        for s_serial, s_info in cache_devs.items():
+            if s_serial in devices:
+                continue
+            s_model = s_info.get("model") or self._lookup_cached_model(s_serial) or "Android Phone"
+            s_ip = s_info.get("ip") or "—"
+            if s_model == "Android Phone" and s_ip in {d.get("ip") for d in devices.values()}:
+                continue
+            if s_model in seen_models:
+                continue
+            seen_models.add(s_model)
+            devices[s_serial] = {
+                "serial": s_serial,
+                "state": "offline",
+                "model": s_model,
+                "battery": "—",
+                "ip": s_ip,
+            }
+
+        newly = [s for s, i in devices.items() if i["state"] == "device" and self.known_devices.get(s, {}).get("state") != "device"]
         self.known_devices = devices
         self._emit("devices", devices)
 
@@ -2111,7 +2131,25 @@ class MexxzBuggerApp(ctk.CTk):
                 self.tree.selection_add(iid)
 
 
+def _acquire_single_instance() -> bool:
+    """Prevent duplicate mexxz_bugger instances from fighting over bridge port 3899."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\mexxz_bugger_single_instance_mutex")
+        if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            return False
+        # Keep handle alive for process lifetime
+        globals()["_SINGLE_INSTANCE_MUTEX"] = mutex
+        return True
+    except Exception:
+        return True
+
+
 def main() -> None:
+    if not _acquire_single_instance():
+        return
     app = MexxzBuggerApp()
     app.mainloop()
 
