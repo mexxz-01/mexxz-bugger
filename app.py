@@ -364,6 +364,7 @@ class MexxzBuggerApp(ctk.CTk):
 
         self.vd_preset_var = ctk.StringVar(value="Phone (1080×2400)")
         self.camera_facing_var = ctk.StringVar(value="back")
+        self.camera_size_var = ctk.StringVar(value="1280x720")
         self.app_search_var = ctk.StringVar()
         self.app_search_var.trace_add("write", lambda *_: self._filter_apps())
         self.path_var = ctk.StringVar(value=self.current_remote_dir)
@@ -994,7 +995,8 @@ class MexxzBuggerApp(ctk.CTk):
         ctk.CTkFrame(c2, fg_color=BORDER, height=1).pack(fill="x", padx=18, pady=14)
         cam_row = ctk.CTkFrame(c2, fg_color="transparent")
         cam_row.pack(fill="x", padx=18, pady=(0, 18))
-        ctk.CTkOptionMenu(cam_row, variable=self.camera_facing_var, values=["back", "front"], width=100, height=38, corner_radius=8, fg_color=CARD_ALT, button_color=BORDER).pack(side="left", padx=(0, 8))
+        ctk.CTkOptionMenu(cam_row, variable=self.camera_facing_var, values=["back", "front"], width=86, height=38, corner_radius=8, fg_color=CARD_ALT, button_color=BORDER).pack(side="left", padx=(0, 6))
+        ctk.CTkOptionMenu(cam_row, variable=self.camera_size_var, values=["1280x720", "1920x1080", "640x480"], width=108, height=38, corner_radius=8, fg_color=CARD_ALT, button_color=BORDER).pack(side="left", padx=(0, 6))
         ctk.CTkButton(cam_row, text="Open Webcam Preview", height=38, corner_radius=9, fg_color=ACCENT_DARK, hover_color=ACCENT, command=self._launch_camera).pack(side="left", fill="x", expand=True)
         return page
 
@@ -1956,9 +1958,31 @@ class MexxzBuggerApp(ctk.CTk):
         if not s or not self.scrcpy_path:
             return
         facing = self.camera_facing_var.get()
-        cmd = [self.scrcpy_path, "-s", s, "--video-source=camera", f"--camera-facing={facing}", "--window-title", f"{APP_NAME} Camera ({facing})"]
-        subprocess.Popen(cmd, creationflags=CREATE_NO_WINDOW, cwd=str(Path(self.scrcpy_path).parent))
-        self._log(f"Camera ({facing}) opened.")
+        size = self.camera_size_var.get()
+        cmd = [
+            self.scrcpy_path,
+            "-s", s,
+            "--video-source=camera",
+            f"--camera-facing={facing}",
+            f"--camera-size={size}",
+            "--camera-fps=30",
+            "--no-audio",
+            "--window-title", f"{APP_NAME} Camera ({facing} {size})",
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                creationflags=CREATE_NO_WINDOW,
+                cwd=str(Path(self.scrcpy_path).parent),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="ignore",
+            )
+            self._log(f"Camera ({facing} {size}) launched for {s}.")
+            threading.Thread(target=self._watch_scrcpy_output, args=(proc, s), daemon=True).start()
+        except Exception as exc:
+            self._log(f"Camera launch error: {exc}")
 
     def _launch_android_dex(self) -> None:
         if self.dex_exe_path:
