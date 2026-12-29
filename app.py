@@ -347,6 +347,7 @@ class MexxzBuggerApp(ctk.CTk):
         self.auto_reconnect_var = ctk.BooleanVar(value=g.get("auto_reconnect", True))
         self.hotspot_auto_var = ctk.BooleanVar(value=g.get("hotspot_auto", True))
         self.clip_sync_var = ctk.BooleanVar(value=g.get("clip_sync", True))
+        self.broadcast_all_var = ctk.BooleanVar(value=g.get("broadcast_all", False))
         self.watchdog_var = ctk.BooleanVar(value=g.get("watchdog", False))
         self.hide_to_tray_var = ctk.BooleanVar(value=g.get("hide_to_tray", True))
 
@@ -413,6 +414,7 @@ class MexxzBuggerApp(ctk.CTk):
             "auto_reconnect": self.auto_reconnect_var.get(),
             "hotspot_auto": self.hotspot_auto_var.get(),
             "clip_sync": self.clip_sync_var.get(),
+            "broadcast_all": self.broadcast_all_var.get(),
             "watchdog": self.watchdog_var.get(),
             "hide_to_tray": self.hide_to_tray_var.get(),
             "profile": prof,
@@ -802,7 +804,7 @@ class MexxzBuggerApp(ctk.CTk):
         r2 = ctk.CTkFrame(prof, fg_color="transparent")
         r2.pack(fill="x", padx=16, pady=(0, 12))
         switches = [
-            ("UHID input", self.uhid_input_var),
+            ("UHID (Alt unlocks)", self.uhid_input_var),
             ("Auto-mirror QR", self.auto_mirror_var),
             ("Auto-install APK", self.auto_companion_var),
             ("Hotspot auto", self.hotspot_auto_var),
@@ -931,7 +933,14 @@ class MexxzBuggerApp(ctk.CTk):
 
         c1 = ctk.CTkFrame(page, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
         c1.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        ctk.CTkLabel(c1, text="Navigation & Hardware Keys", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=FG).pack(anchor="w", padx=18, pady=(16, 12))
+        ctk.CTkLabel(c1, text="Navigation & Hardware Keys", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=FG).pack(anchor="w", padx=18, pady=(16, 4))
+        ctk.CTkCheckBox(
+            c1, text="Control ALL connected phones at once (Broadcast mode)",
+            variable=self.broadcast_all_var, command=self._save_cache,
+            checkbox_width=18, checkbox_height=18, corner_radius=5,
+            fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=ACCENT_BRIGHT,
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+        ).pack(anchor="w", padx=18, pady=(0, 8))
 
         nav = ctk.CTkFrame(c1, fg_color="transparent")
         nav.pack(fill="x", padx=18, pady=6)
@@ -1889,14 +1898,22 @@ class MexxzBuggerApp(ctk.CTk):
 
     # ----------------------------------------------------------- Controls --
 
+    def _target_serials(self, silent: bool = False) -> list[str]:
+        if self.broadcast_all_var.get():
+            ready = [s for s, d in self.known_devices.items() if d["state"] == "device"]
+            if ready:
+                return ready
+        s = self._selected_serial(silent=silent)
+        return [s] if s else []
+
     def _send_key(self, code: int) -> None:
-        s = self._selected_serial(silent=True)
-        if s:
-            threading.Thread(target=lambda: self._run_adb(["-s", s, "shell", "input", "keyevent", str(code)], timeout=5), daemon=True).start()
+        targets = self._target_serials(silent=True)
+        for s in targets:
+            threading.Thread(target=lambda ser=s: self._run_adb(["-s", ser, "shell", "input", "keyevent", str(code)], timeout=5), daemon=True).start()
 
     def _type_clipboard_on_phone(self) -> None:
-        s = self._selected_serial()
-        if not s:
+        targets = self._target_serials()
+        if not targets:
             return
         try:
             text = self.clipboard_get()
@@ -1904,8 +1921,9 @@ class MexxzBuggerApp(ctk.CTk):
             self._log("Clipboard empty.")
             return
         esc = text.replace("\\", "\\\\").replace(" ", "%s").replace('"', '\\"').replace("'", "\\'")
-        threading.Thread(target=lambda: self._run_adb(["-s", s, "shell", "input", "text", esc], timeout=8), daemon=True).start()
-        self._log(f"Sent {len(text)} chars to phone.")
+        for s in targets:
+            threading.Thread(target=lambda ser=s: self._run_adb(["-s", ser, "shell", "input", "text", esc], timeout=8), daemon=True).start()
+        self._log(f"Sent {len(text)} chars to {len(targets)} phone(s).")
 
     def _take_screenshot_async(self) -> None:
         s = self._selected_serial()
@@ -1985,19 +2003,20 @@ class MexxzBuggerApp(ctk.CTk):
         threading.Thread(target=lambda: (self._run_adb(["-s", s, "shell", "am", "force-stop", pkg], timeout=8), self._log(f"Force-stopped {pkg}.")), daemon=True).start()
 
     def _run_quick_adb_shell(self, cmd: str) -> None:
-        s = self._selected_serial()
-        if not s:
+        targets = self._target_serials()
+        if not targets:
             return
-        threading.Thread(target=lambda: (self._run_adb(["-s", s, "shell", cmd], timeout=8), self._log(f"Ran: {cmd}")), daemon=True).start()
+        for s in targets:
+            threading.Thread(target=lambda ser=s: self._run_adb(["-s", ser, "shell", cmd], timeout=8), daemon=True).start()
+        self._log(f"Ran on {len(targets)} phone(s): {cmd}")
 
     def _set_volume(self, stream_id: int, level: int) -> None:
-        s = self._selected_serial(silent=True)
-        if not s:
-            return
-        threading.Thread(
-            target=lambda: self._run_adb(["-s", s, "shell", "cmd", "media_session", "volume", "--stream", str(stream_id), "--set", str(level)], timeout=5),
-            daemon=True,
-        ).start()
+        targets = self._target_serials(silent=True)
+        for s in targets:
+            threading.Thread(
+                target=lambda ser=s: self._run_adb(["-s", ser, "shell", "cmd", "media_session", "volume", "--stream", str(stream_id), "--set", str(level)], timeout=5),
+                daemon=True,
+            ).start()
 
     def _list_clone_users_async(self) -> None:
         s = self._selected_serial()
