@@ -53,7 +53,15 @@ Android Phone (mexxz bugger companion v2.0.0 — zero Shizuku)
 
 ---
 
-## 🚀 Quick Start
+## 🚀 One-Line Install / Uninstall (GUI Popup)
+
+Paste this single line into **PowerShell** to open the **mexxz bugger Setup Popup** (Install, Update, or Uninstall + Desktop/Start Menu shortcuts + Windows Apps & Features registration):
+
+```powershell
+irm https://raw.githubusercontent.com/mexxz-01/mexxz-bugger/main/install.ps1 | iex
+```
+
+### Manual Quick Start
 
 1. Download the latest **`mexxz_bugger.exe`** from [Releases](../../releases) (or run from source).
 2. Ensure `adb.exe` and `scrcpy.exe` (scrcpy 4.0+) are available on `PATH`, in `adb-windows/`, or at `Z:\Android_Dex_Windows\Build_copy\adb-windows\`.
