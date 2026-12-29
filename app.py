@@ -60,7 +60,7 @@ DEFAULT_PROFILE = {
     "bitrate": "8M",
     "max_fps": "60",
     "audio": "output",
-    "uhid_input": True,
+    "uhid_input": False,
     "screen_off": False,
     "stay_awake": True,
     "always_on_top": False,
@@ -356,7 +356,7 @@ class MexxzBuggerApp(ctk.CTk):
         self.bitrate_var = ctk.StringVar(value=prof["bitrate"])
         self.fps_var = ctk.StringVar(value=prof["max_fps"])
         self.audio_var = ctk.StringVar(value=prof["audio"])
-        self.uhid_input_var = ctk.BooleanVar(value=prof.get("uhid_input", True))
+        self.uhid_input_var = ctk.BooleanVar(value=prof.get("uhid_input", False))
         self.screen_off_var = ctk.BooleanVar(value=prof["screen_off"])
         self.stay_awake_var = ctk.BooleanVar(value=prof["stay_awake"])
         self.always_on_top_var = ctk.BooleanVar(value=prof["always_on_top"])
@@ -450,7 +450,7 @@ class MexxzBuggerApp(ctk.CTk):
         self.bitrate_var.set(prof["bitrate"])
         self.fps_var.set(prof["max_fps"])
         self.audio_var.set(prof["audio"])
-        self.uhid_input_var.set(prof.get("uhid_input", True))
+        self.uhid_input_var.set(prof.get("uhid_input", False))
         self.screen_off_var.set(prof["screen_off"])
         self.stay_awake_var.set(prof["stay_awake"])
         self.always_on_top_var.set(prof["always_on_top"])
@@ -805,7 +805,7 @@ class MexxzBuggerApp(ctk.CTk):
         r2 = ctk.CTkFrame(prof, fg_color="transparent")
         r2.pack(fill="x", padx=16, pady=(0, 12))
         switches = [
-            ("UHID (Alt unlocks)", self.uhid_input_var),
+            ("HyperOS UHID", self.uhid_input_var),
             ("Auto-mirror QR", self.auto_mirror_var),
             ("Auto-install APK", self.auto_companion_var),
             ("Hotspot auto", self.hotspot_auto_var),
