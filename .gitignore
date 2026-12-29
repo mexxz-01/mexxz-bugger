@@ -1,0 +1,17 @@
+# Python / PyInstaller build artifacts
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+.write_test
+
+# Runtime cache & local secrets
+mexxz_cache.json
+device_cache.json
+*.log
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
