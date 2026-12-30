@@ -11,6 +11,9 @@ mexxz_cache.json
 device_cache.json
 *.log
 
+# Bundled runtime binaries (shipped in Release EXE)
+adb-windows/
+
 # OS junk
 .DS_Store
 Thumbs.db

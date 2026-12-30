@@ -106,10 +106,14 @@ def app_data_dir() -> Path:
 
 def find_tool(exe_name: str) -> str | None:
     base_dirs: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            base_dirs.append(Path(meipass) / "adb-windows")
     root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
     base_dirs.extend([
-        root / "Build_copy" / "adb-windows",
         root / "adb-windows",
+        root / "Build_copy" / "adb-windows",
         root,
         DEFAULT_DEX_DIR / "Build_copy" / "adb-windows",
         DEFAULT_DEX_DIR,
@@ -336,7 +340,12 @@ class MexxzBuggerApp(ctk.CTk):
         self.bridge_server: socket.socket | None = None
         self.bridge_clients: list[socket.socket] = []
         self.current_remote_dir = "/sdcard"
-        self.file_entries: list[tuple[bool, str, str]] = []
+        self.file_entries: list[tuple[bool, str, str, str, str]] = []
+        self.file_filter_var = ctk.StringVar()
+        self.file_filter_var.trace_add("write", lambda *_: self._apply_file_filter())
+        self.clone_user_var = ctk.StringVar(value="0")
+        self.embedded_proc: subprocess.Popen | None = None
+        self.embedded_hwnd: int = 0
         self.last_gateways: set[str] = set()
         self.last_hotspot_clients: set[str] = set()
         self.last_hotspot_probe: dict[str, float] = {}
@@ -568,6 +577,7 @@ class MexxzBuggerApp(ctk.CTk):
 
         nav_items = [
             ("connect", "⚡  Connect & QR"),
+            ("mirror", "📺  Live Mirror"),
             ("apps", "▦  Apps & DeX"),
             ("notifs", "🔔  Notifications"),
             ("files", "📁  File Explorer"),
@@ -700,6 +710,7 @@ class MexxzBuggerApp(ctk.CTk):
 
         # Build pages
         self.pages["connect"] = self._build_connect_page(self.page_container)
+        self.pages["mirror"] = self._build_mirror_page(self.page_container)
         self.pages["apps"] = self._build_apps_page(self.page_container)
         self.pages["notifs"] = self._build_notifs_page(self.page_container)
         self.pages["files"] = self._build_files_page(self.page_container)
@@ -738,9 +749,10 @@ class MexxzBuggerApp(ctk.CTk):
     def _show_page(self, key: str) -> None:
         titles = {
             "connect": "Connect & QR",
-            "apps": "Apps & Virtual Display",
+            "mirror": "Live Mirror (Embedded D3D11VA)",
+            "apps": "Apps, DeX & Dual Space",
             "notifs": "Live Notifications",
-            "files": "File Explorer",
+            "files": "File Manager",
             "controls": "Controls, Volume & Camera",
             "shell": "ADB Shell & Logcat",
         }
@@ -904,6 +916,37 @@ class MexxzBuggerApp(ctk.CTk):
 
         return page
 
+    # --------------------------------------------------------- Mirror Page --
+
+    def _build_mirror_page(self, parent) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
+
+        bar = ctk.CTkFrame(page, fg_color="transparent")
+        bar.pack(fill="x", padx=16, pady=(12, 8))
+        btn_dock = ctk.CTkButton(
+            bar, text="Dock Selected Phone", height=32, corner_radius=8,
+            fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self._embed_mirror_selected,
+        )
+        btn_dock.pack(side="left", padx=(0, 8))
+        self.accent_buttons.append(btn_dock)
+        ctk.CTkButton(bar, text="Pop Out", width=86, height=32, corner_radius=8, fg_color=CARD_ALT, hover_color=BORDER, command=self._popout_embedded_mirror).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(bar, text="Stop", width=72, height=32, corner_radius=8, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._stop_embedded_mirror).pack(side="left")
+        self.mirror_info_lbl = ctk.CTkLabel(bar, text="Zero-copy D3D11VA (scrcpy SDL3) docked inside app.", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11))
+        self.mirror_info_lbl.pack(side="right")
+
+        self.mirror_host = tk.Frame(page, bg="#05080f", highlightthickness=1, highlightbackground=BORDER)
+        self.mirror_host.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        self.mirror_host.bind("<Configure>", self._resize_embedded_mirror)
+        self.mirror_placeholder = tk.Label(
+            self.mirror_host,
+            text="Click 'Dock Selected Phone' or launch any app with 'Open Embedded DeX'\nto mirror directly inside mexxz bugger.",
+            bg="#05080f", fg=MUTED, font=("Segoe UI", 11),
+        )
+        self.mirror_placeholder.place(relx=0.5, rely=0.5, anchor="center")
+        return page
+
     # ----------------------------------------------------------- Apps Page --
 
     def _build_apps_page(self, parent) -> ctk.CTkFrame:
@@ -934,12 +977,23 @@ class MexxzBuggerApp(ctk.CTk):
         self.app_grid_hint.grid(row=0, column=0, padx=20, pady=40)
 
         btns = ctk.CTkFrame(page, fg_color="transparent")
-        btns.pack(fill="x", padx=18, pady=(0, 16))
-        ctk.CTkButton(btns, text="Open Virtual Window", height=36, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=lambda: self._launch_selected_app(virtual=True)).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Open on Phone", height=36, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=lambda: self._launch_selected_app(virtual=False)).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Force Stop", height=36, corner_radius=9, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._force_stop_selected_app).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="List Clones", height=36, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=WARN, command=self._list_clone_users_async).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Desktop Shortcut", height=36, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, command=self._create_desktop_shortcut).pack(side="left")
+        btns.pack(fill="x", padx=18, pady=(0, 6))
+        ctk.CTkButton(btns, text="Open Embedded DeX", height=34, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=lambda: self._launch_selected_app(virtual=True, embed=True)).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(btns, text="Open Virtual Window", height=34, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=lambda: self._launch_selected_app(virtual=True, embed=False)).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(btns, text="Open on Phone", height=34, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=lambda: self._launch_selected_app(virtual=False)).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(btns, text="Force Stop", height=34, corner_radius=9, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._force_stop_selected_app).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(btns, text="Shortcut", height=34, width=82, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, command=self._create_desktop_shortcut).pack(side="left")
+
+        clone_bar = ctk.CTkFrame(page, fg_color="transparent")
+        clone_bar.pack(fill="x", padx=18, pady=(0, 14))
+        ctk.CTkLabel(clone_bar, text="Dual Space / Clone:", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11, "bold")).pack(side="left", padx=(0, 6))
+        self.clone_user_menu = ctk.CTkOptionMenu(clone_bar, variable=self.clone_user_var, values=["0"], width=78, height=30, corner_radius=7, fg_color=CARD_ALT, button_color=BORDER)
+        self.clone_user_menu.pack(side="left", padx=(0, 6))
+        ctk.CTkButton(clone_bar, text="Refresh", width=70, height=30, corner_radius=7, fg_color=CARD_ALT, hover_color=BORDER, command=self._list_clone_users_async).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(clone_bar, text="Create Clone", width=96, height=30, corner_radius=7, fg_color=CARD_ALT, hover_color=BORDER, text_color=WARN, command=self._create_clone_user_async).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(clone_bar, text="Install in Clone", width=110, height=30, corner_radius=7, fg_color=CARD_ALT, hover_color=BORDER, text_color=SUCCESS, command=self._install_app_in_clone_async).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(clone_bar, text="Launch in Clone", width=110, height=30, corner_radius=7, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, command=self._launch_app_in_clone_async).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(clone_bar, text="Remove", width=70, height=30, corner_radius=7, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._remove_clone_user_async).pack(side="left")
         return page
 
     # -------------------------------------------------- Notifications Page --
@@ -980,29 +1034,44 @@ class MexxzBuggerApp(ctk.CTk):
         page = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
 
         top = ctk.CTkFrame(page, fg_color="transparent")
-        top.pack(fill="x", padx=18, pady=(16, 10))
-        ctk.CTkButton(top, text="↑ Up", width=62, height=32, corner_radius=8, fg_color=CARD_ALT, hover_color=BORDER, command=self._dir_up).pack(side="left", padx=(0, 6))
-        entry = ctk.CTkEntry(top, textvariable=self.path_var, height=32, corner_radius=8, fg_color=CARD_ALT, border_color=BORDER, font=ctk.CTkFont("Consolas", 11))
+        top.pack(fill="x", padx=18, pady=(14, 6))
+        ctk.CTkButton(top, text="↑ Up", width=58, height=30, corner_radius=8, fg_color=CARD_ALT, hover_color=BORDER, command=self._dir_up).pack(side="left", padx=(0, 6))
+        entry = ctk.CTkEntry(top, textvariable=self.path_var, height=30, corner_radius=8, fg_color=CARD_ALT, border_color=BORDER, font=ctk.CTkFont("Consolas", 11))
         entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
         entry.bind("<Return>", lambda _e: self._list_remote_dir_async(self.path_var.get().strip() or "/sdcard"))
-        ctk.CTkButton(top, text="Go / Refresh", width=102, height=32, corner_radius=8, fg_color=ACCENT_DARK, hover_color=ACCENT, command=lambda: self._list_remote_dir_async(self.path_var.get().strip() or "/sdcard")).pack(side="left")
+        ctk.CTkEntry(top, textvariable=self.file_filter_var, placeholder_text="Filter…", width=120, height=30, corner_radius=8, fg_color=CARD_ALT, border_color=BORDER).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(top, text="Go", width=54, height=30, corner_radius=8, fg_color=ACCENT_DARK, hover_color=ACCENT, command=lambda: self._list_remote_dir_async(self.path_var.get().strip() or "/sdcard")).pack(side="left")
+
+        qbar = ctk.CTkFrame(page, fg_color="transparent")
+        qbar.pack(fill="x", padx=18, pady=(0, 6))
+        for lbl, path in [("SD", "/sdcard"), ("DCIM", "/sdcard/DCIM"), ("Download", "/sdcard/Download"), ("Pictures", "/sdcard/Pictures"), ("Documents", "/sdcard/Documents"), ("Music", "/sdcard/Music")]:
+            ctk.CTkButton(qbar, text=lbl, height=24, width=72, corner_radius=6, fg_color=CARD_ALT, hover_color=BORDER, font=ctk.CTkFont("Segoe UI", 10), command=lambda p=path: self._list_remote_dir_async(p)).pack(side="left", padx=(0, 5))
 
         tw = ctk.CTkFrame(page, fg_color=CARD_ALT, corner_radius=10)
-        tw.pack(fill="both", expand=True, padx=18, pady=(0, 12))
-        self.file_tree = ttk.Treeview(tw, columns=("name", "type"), show="headings", selectmode="browse", style="Dark.Treeview")
-        self.file_tree.heading("name", text="Name")
-        self.file_tree.heading("type", text="Type")
-        self.file_tree.column("name", width=520, anchor="w")
-        self.file_tree.column("type", width=110, anchor="center")
+        tw.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        self.file_tree = ttk.Treeview(tw, columns=("name", "type", "size", "modified"), show="headings", selectmode="browse", style="Dark.Treeview")
+        for col, text, w, anchor in [
+            ("name", "Name", 340, "w"),
+            ("type", "Type", 78, "center"),
+            ("size", "Size", 84, "center"),
+            ("modified", "Modified", 140, "center"),
+        ]:
+            self.file_tree.heading(col, text=text)
+            self.file_tree.column(col, width=w, anchor=anchor)
         self.file_tree.pack(fill="both", expand=True, padx=4, pady=4)
         self.file_tree.bind("<Double-Button-1>", self._on_file_double_click)
 
         btns = ctk.CTkFrame(page, fg_color="transparent")
-        btns.pack(fill="x", padx=18, pady=(0, 16))
-        ctk.CTkButton(btns, text="Upload File", height=36, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._upload_file_to_current_dir).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Download to PC", height=36, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=self._download_selected_file).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Install APK", height=36, corner_radius=9, fg_color="#0e3b2e", hover_color="#145340", text_color=SUCCESS, command=self._install_apk_dialog).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(btns, text="Delete", height=36, width=88, corner_radius=9, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._delete_selected_file).pack(side="right")
+        btns.pack(fill="x", padx=18, pady=(0, 14))
+        btn_up = ctk.CTkButton(btns, text="Upload", height=34, width=78, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 11, "bold"), command=self._upload_file_to_current_dir)
+        btn_up.pack(side="left", padx=(0, 5))
+        self.accent_buttons.append(btn_up)
+        ctk.CTkButton(btns, text="Download", height=34, width=82, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=self._download_selected_file).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(btns, text="Open", height=34, width=64, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, command=self._preview_selected_file).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(btns, text="New Folder", height=34, width=88, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=self._mkdir_dialog).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(btns, text="Rename", height=34, width=74, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, command=self._rename_selected_file).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(btns, text="Install APK", height=34, width=88, corner_radius=9, fg_color="#0e3b2e", hover_color="#145340", text_color=SUCCESS, command=self._install_apk_dialog).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(btns, text="Delete", height=34, width=70, corner_radius=9, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._delete_selected_file).pack(side="right")
         return page
 
     # ------------------------------------------------------- Controls Page --
@@ -1903,21 +1972,141 @@ class MexxzBuggerApp(ctk.CTk):
     def _selected_app_pkg(self) -> str | None:
         return self.selected_app_pkg
 
-    def _launch_selected_app(self, virtual: bool = True) -> None:
+    def _launch_selected_app(self, virtual: bool = True, embed: bool = False) -> None:
         s = self._selected_serial()
         pkg = self._selected_app_pkg()
         if not s or not pkg:
             return
         if virtual:
             res = DISPLAY_PRESETS[self.vd_preset_var.get()]
-            self._launch_scrcpy(
-                s,
-                extra=[f"--new-display={res}", f"--start-app={pkg}", "--audio-source=playback", "--audio-dup"],
-                title_suffix=f" [{self.app_labels.get(pkg, pkg)}]",
-            )
+            extra = [f"--new-display={res}", f"--start-app={pkg}", "--audio-source=playback", "--audio-dup"]
+            suffix = f" [{self.app_labels.get(pkg, pkg)}]"
+            if embed:
+                self._show_page("mirror")
+                self._embed_mirror_launch(s, extra=extra, title_suffix=suffix)
+            else:
+                self._launch_scrcpy(s, extra=extra, title_suffix=suffix)
         else:
             threading.Thread(target=lambda: self._run_adb(["-s", s, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"], timeout=8), daemon=True).start()
             self._log(f"Opened {pkg} on phone.")
+
+    # ---------------------------------------------------- Embedded Mirror --
+
+    def _embed_mirror_selected(self) -> None:
+        s = self._selected_serial()
+        if not s:
+            return
+        self._embed_mirror_launch(s)
+
+    def _embed_mirror_launch(self, serial: str, extra: list[str] | None = None, title_suffix: str = "") -> None:
+        if os.name != "nt" or not self.scrcpy_path:
+            self._launch_scrcpy(serial, extra=extra, title_suffix=title_suffix)
+            return
+        self._stop_embedded_mirror()
+        unique_title = f"MEXXZ_EMBED_{random_token(6)}"
+        cmd = self._build_scrcpy_cmd(serial, extra=extra, title_suffix=title_suffix)
+        # Replace window-title so FindWindowW locates the exact SDL3 D3D11VA HWND cleanly
+        for i, arg in enumerate(cmd):
+            if arg == "--window-title" and i + 1 < len(cmd):
+                cmd[i + 1] = unique_title
+                break
+        if "--window-borderless" not in cmd:
+            cmd.append("--window-borderless")
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                creationflags=CREATE_NO_WINDOW,
+                cwd=str(Path(self.scrcpy_path).parent),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="ignore",
+            )
+            self.embedded_proc = proc
+            self.mirror_info_lbl.configure(text=f"Embedding {serial}{title_suffix}…")
+            threading.Thread(target=self._watch_scrcpy_output, args=(proc, serial), daemon=True).start()
+            threading.Thread(target=self._dock_hwnd_worker, args=(unique_title, proc, f"{serial}{title_suffix}"), daemon=True).start()
+        except Exception as exc:
+            self._log(f"Embedded mirror error: {exc}")
+
+    def _dock_hwnd_worker(self, title: str, proc: subprocess.Popen, label: str) -> None:
+        import ctypes
+        u32 = ctypes.windll.user32
+        hwnd = 0
+        for _ in range(80):  # up to ~8s
+            if proc.poll() is not None or self.stop_event.is_set():
+                return
+            hwnd = u32.FindWindowW(None, title)
+            if hwnd:
+                break
+            time.sleep(0.1)
+        if not hwnd:
+            self._log("Could not dock scrcpy window (left floating).")
+            return
+
+        def attach():
+            if not self.mirror_host.winfo_exists():
+                return
+            self.mirror_placeholder.place_forget()
+            parent_hwnd = self.mirror_host.winfo_id()
+            GWL_STYLE = -16
+            WS_CHILD = 0x40000000
+            WS_CAPTION = 0x00C00000
+            WS_THICKFRAME = 0x00040000
+            style = u32.GetWindowLongW(hwnd, GWL_STYLE)
+            style = (style & ~WS_CAPTION & ~WS_THICKFRAME) | WS_CHILD
+            u32.SetWindowLongW(hwnd, GWL_STYLE, style)
+            u32.SetParent(hwnd, parent_hwnd)
+            self.embedded_hwnd = hwnd
+            self._resize_embedded_mirror()
+            self.mirror_info_lbl.configure(text=f"Docked: {label} (D3D11VA)")
+            self._log(f"Embedded D3D11VA mirror active: {label}")
+
+        self.after(0, attach)
+
+    def _resize_embedded_mirror(self, _event=None) -> None:
+        if os.name != "nt" or not self.embedded_hwnd:
+            return
+        try:
+            import ctypes
+            w = max(200, self.mirror_host.winfo_width())
+            h = max(200, self.mirror_host.winfo_height())
+            ctypes.windll.user32.MoveWindow(self.embedded_hwnd, 0, 0, w, h, True)
+        except Exception:
+            pass
+
+    def _popout_embedded_mirror(self) -> None:
+        if os.name != "nt" or not self.embedded_hwnd:
+            return
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            GWL_STYLE = -16
+            WS_CHILD = 0x40000000
+            WS_OVERLAPPEDWINDOW = 0x00CF0000
+            style = (u32.GetWindowLongW(self.embedded_hwnd, GWL_STYLE) & ~WS_CHILD) | WS_OVERLAPPEDWINDOW
+            u32.SetParent(self.embedded_hwnd, 0)
+            u32.SetWindowLongW(self.embedded_hwnd, GWL_STYLE, style)
+            u32.MoveWindow(self.embedded_hwnd, 120, 80, 420, 860, True)
+            self.embedded_hwnd = 0
+            self.embedded_proc = None
+            self.mirror_placeholder.place(relx=0.5, rely=0.5, anchor="center")
+            self.mirror_info_lbl.configure(text="Popped out to standalone window.")
+        except Exception as exc:
+            self._log(f"Pop out error: {exc}")
+
+    def _stop_embedded_mirror(self) -> None:
+        if self.embedded_proc and self.embedded_proc.poll() is None:
+            try:
+                self.embedded_proc.terminate()
+            except Exception:
+                pass
+        self.embedded_proc = None
+        self.embedded_hwnd = 0
+        if hasattr(self, "mirror_placeholder"):
+            self.mirror_placeholder.place(relx=0.5, rely=0.5, anchor="center")
+        if hasattr(self, "mirror_info_lbl"):
+            self.mirror_info_lbl.configure(text="Zero-copy D3D11VA (scrcpy SDL3) docked inside app.")
 
     def _create_desktop_shortcut(self) -> None:
         s = self._selected_serial()
@@ -1952,31 +2141,106 @@ class MexxzBuggerApp(ctk.CTk):
         threading.Thread(target=self._list_remote_dir, args=(s, path), daemon=True).start()
 
     def _list_remote_dir(self, serial: str, path: str) -> None:
-        rc, out = self._run_adb(["-s", serial, "shell", f'ls -1p "{path}"'], timeout=10)
+        rc, out = self._run_adb(["-s", serial, "shell", f'ls -lhA "{path}"'], timeout=12)
         if rc != 0:
             self._log(f"Cannot list {path}: {out.strip()}")
             return
-        entries: list[tuple[bool, str, str]] = []
+        entries: list[tuple[bool, str, str, str, str]] = []
         for line in out.splitlines():
-            name = line.strip()
-            if not name:
+            line = line.strip()
+            if not line or line.startswith("total "):
                 continue
-            is_dir = name.endswith("/")
-            clean = name.rstrip("/")
-            entries.append((is_dir, clean, "Folder" if is_dir else "File"))
+            parts = line.split(None, 7)
+            if len(parts) < 7:
+                continue
+            perms = parts[0]
+            is_dir = perms.startswith("d")
+            size = "—" if is_dir else parts[4]
+            modified = f"{parts[5]} {parts[6]}" if len(parts) >= 8 else parts[5]
+            name = parts[7] if len(parts) >= 8 else parts[-1]
+            if name in (".", ".."):
+                continue
+            entries.append((is_dir, name, "Folder" if is_dir else "File", size, modified))
         entries.sort(key=lambda e: (not e[0], e[1].lower()))
         self.current_remote_dir = path
         self.file_entries = entries
         self._emit("files", (path, entries))
 
+    def _apply_file_filter(self) -> None:
+        q = self.file_filter_var.get().strip().lower()
+        for i in self.file_tree.get_children():
+            self.file_tree.delete(i)
+        for _is_dir, name, ftype, size, modified in self.file_entries:
+            if not q or q in name.lower():
+                self.file_tree.insert("", "end", values=(name, ftype, size, modified))
+
     def _on_file_double_click(self, _event=None) -> None:
         sel = self.file_tree.selection()
         if not sel:
             return
-        name, ftype = self.file_tree.item(sel[0], "values")
+        vals = self.file_tree.item(sel[0], "values")
+        name, ftype = vals[0], vals[1]
         if ftype == "Folder":
             nxt = posixpath.join(self.current_remote_dir, name)
             self._list_remote_dir_async(nxt)
+        else:
+            self._preview_selected_file()
+
+    def _preview_selected_file(self) -> None:
+        s = self._selected_serial()
+        sel = self.file_tree.selection()
+        if not s or not sel:
+            return
+        vals = self.file_tree.item(sel[0], "values")
+        name, ftype = vals[0], vals[1]
+        if ftype == "Folder":
+            self._list_remote_dir_async(posixpath.join(self.current_remote_dir, name))
+            return
+        remote = posixpath.join(self.current_remote_dir, name)
+        tmp_dir = Path(os.environ.get("TEMP", str(Path.home()))) / "mexxz_preview"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        local = tmp_dir / name
+        def work():
+            rc, out = self._run_adb(["-s", s, "pull", remote, str(local)], timeout=60)
+            if rc == 0 and local.is_file():
+                os.startfile(str(local))
+                self._log(f"Opened preview: {name}")
+            else:
+                self._log(f"Preview failed: {out.strip()}")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _mkdir_dialog(self) -> None:
+        s = self._selected_serial()
+        if not s:
+            return
+        dlg = ctk.CTkInputDialog(text="New folder name:", title="Create Folder")
+        name = dlg.get_input()
+        if not name or not name.strip():
+            return
+        target = posixpath.join(self.current_remote_dir, name.strip())
+        def work():
+            rc, out = self._run_adb(["-s", s, "shell", f'mkdir -p "{target}"'], timeout=8)
+            self._log(out.strip() or f"Created folder: {name.strip()} (exit {rc})")
+            self._list_remote_dir(s, self.current_remote_dir)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rename_selected_file(self) -> None:
+        s = self._selected_serial()
+        sel = self.file_tree.selection()
+        if not s or not sel:
+            return
+        old_name = self.file_tree.item(sel[0], "values")[0]
+        dlg = ctk.CTkInputDialog(text=f"Rename '{old_name}' to:", title="Rename")
+        new_name = dlg.get_input()
+        if not new_name or not new_name.strip() or new_name.strip() == old_name:
+            return
+        src = posixpath.join(self.current_remote_dir, old_name)
+        dst = posixpath.join(self.current_remote_dir, new_name.strip())
+        def work():
+            rc, out = self._run_adb(["-s", s, "shell", f'mv "{src}" "{dst}"'], timeout=8)
+            self._log(out.strip() or f"Renamed to {new_name.strip()} (exit {rc})")
+            self._list_remote_dir(s, self.current_remote_dir)
+        threading.Thread(target=work, daemon=True).start()
 
     def _upload_file_to_current_dir(self) -> None:
         s = self._selected_serial()
@@ -1998,7 +2262,7 @@ class MexxzBuggerApp(ctk.CTk):
         sel = self.file_tree.selection()
         if not s or not sel:
             return
-        name, _ftype = self.file_tree.item(sel[0], "values")
+        name = self.file_tree.item(sel[0], "values")[0]
         remote = posixpath.join(self.current_remote_dir, name)
         target_dir = filedialog.askdirectory(title="Save to PC folder")
         if not target_dir:
@@ -2013,7 +2277,8 @@ class MexxzBuggerApp(ctk.CTk):
         sel = self.file_tree.selection()
         if not s or not sel:
             return
-        name, ftype = self.file_tree.item(sel[0], "values")
+        vals = self.file_tree.item(sel[0], "values")
+        name, ftype = vals[0], vals[1]
         if not messagebox.askyesno(APP_NAME, f"Delete {ftype} '{name}' from phone?"):
             return
         remote = posixpath.join(self.current_remote_dir, name)
@@ -2186,8 +2451,67 @@ class MexxzBuggerApp(ctk.CTk):
             return
         def work():
             rc, out = self._run_adb(["-s", s, "shell", "pm", "list", "users"], timeout=8)
-            self._log(f"[Users/Clones] {out.strip() or f'exit {rc}'}")
-            self._emit("shell", f"$ pm list users\n{out.strip()}\n\n")
+            ids = re.findall(r"UserInfo\{(\d+):", out or "") or ["0"]
+            self._emit("clone_users", ids)
+            self._log(f"[Dual Space] Users: {', '.join(ids)} (exit {rc})")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _create_clone_user_async(self) -> None:
+        s = self._selected_serial()
+        if not s:
+            return
+        def work():
+            self._log("[Dual Space] Creating clone user profile…")
+            rc, out = self._run_adb(["-s", s, "shell", "pm", "create-user", "--profileOf", "0", "--managed", "mexxz_clone"], timeout=25)
+            m = re.search(r"id\s+(\d+)", out or "")
+            if m:
+                uid = m.group(1)
+                self._run_adb(["-s", s, "shell", "am", "start-user", uid], timeout=12)
+                self._log(f"[Dual Space] Created & started clone user {uid}!")
+            else:
+                self._log(f"[Dual Space] Create failed: {out.strip() or f'exit {rc}'}")
+            self._list_clone_users_async()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_app_in_clone_async(self) -> None:
+        s = self._selected_serial()
+        pkg = self._selected_app_pkg()
+        uid = self.clone_user_var.get()
+        if not s or not pkg:
+            return
+        if uid == "0":
+            messagebox.showinfo(APP_NAME, "Select a non-0 clone user ID (or click Create Clone first).")
+            return
+        def work():
+            rc, out = self._run_adb(["-s", s, "shell", "cmd", "package", "install-existing", "--user", uid, pkg], timeout=20)
+            self._log(f"[Dual Space] Install {pkg} in user {uid}: {out.strip() or f'exit {rc}'}")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _launch_app_in_clone_async(self) -> None:
+        s = self._selected_serial()
+        pkg = self._selected_app_pkg()
+        uid = self.clone_user_var.get()
+        if not s or not pkg:
+            return
+        def work():
+            rc, out = self._run_adb(["-s", s, "shell", "monkey", "--user", uid, "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"], timeout=10)
+            self._log(f"[Dual Space] Launched {pkg} in user {uid} (exit {rc})")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _remove_clone_user_async(self) -> None:
+        s = self._selected_serial()
+        uid = self.clone_user_var.get()
+        if not s:
+            return
+        if uid == "0":
+            messagebox.showwarning(APP_NAME, "Cannot remove primary user 0.")
+            return
+        if not messagebox.askyesno(APP_NAME, f"Remove clone profile user {uid}?"):
+            return
+        def work():
+            rc, out = self._run_adb(["-s", s, "shell", "pm", "remove-user", uid], timeout=20)
+            self._log(f"[Dual Space] Remove user {uid}: {out.strip() or f'exit {rc}'}")
+            self._list_clone_users_async()
         threading.Thread(target=work, daemon=True).start()
 
     def _clear_notifications(self) -> None:
@@ -2287,12 +2611,14 @@ class MexxzBuggerApp(ctk.CTk):
                 elif kind == "apps":
                     self._filter_apps()
                 elif kind == "files":
-                    path, entries = payload  # type: ignore[misc]
+                    path, _entries = payload  # type: ignore[misc]
                     self.path_var.set(path)
-                    for i in self.file_tree.get_children():
-                        self.file_tree.delete(i)
-                    for _is_dir, name, ftype in entries:
-                        self.file_tree.insert("", "end", values=(name, ftype))
+                    self._apply_file_filter()
+                elif kind == "clone_users":
+                    ids = payload  # type: ignore[assignment]
+                    self.clone_user_menu.configure(values=ids)
+                    if ids and self.clone_user_var.get() not in ids:
+                        self.clone_user_var.set(ids[-1])
                 elif kind == "shell":
                     self.shell_out.insert("end", str(payload))
                     self.shell_out.see("end")

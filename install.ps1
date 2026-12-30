@@ -11,7 +11,7 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $AppName     = "mexxz bugger"
-$Version     = "v2.1.0"
+$Version     = "v2.2.0"
 $InstallDir  = Join-Path $env:LOCALAPPDATA "mexxz bugger"
 $ExePath     = Join-Path $InstallDir "mexxz_bugger.exe"
 $UninstPath  = Join-Path $InstallDir "uninstall.ps1"
