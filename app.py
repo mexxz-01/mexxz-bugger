@@ -397,6 +397,7 @@ class MexxzBuggerApp(ctk.CTk):
         self.vd_preset_var = ctk.StringVar(value="Phone (1080×2400)")
         self.camera_facing_var = ctk.StringVar(value="back")
         self.camera_size_var = ctk.StringVar(value="1280x720")
+        self.grid_count_var = ctk.StringVar(value="Auto")
         self.app_search_var = ctk.StringVar()
         self.app_search_var.trace_add("write", lambda *_: self._filter_apps())
         self.path_var = ctk.StringVar(value=self.current_remote_dir)
@@ -878,7 +879,8 @@ class MexxzBuggerApp(ctk.CTk):
         btn_mirror = ctk.CTkButton(acts, text="Mirror Screen", height=36, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._mirror_selected)
         btn_mirror.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.accent_buttons.append(btn_mirror)
-        ctk.CTkButton(acts, text="Tile All", height=36, width=82, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._tile_mirror_all).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(acts, text="Tile All", height=36, width=74, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._tile_mirror_all).pack(side="left", padx=(0, 4))
+        ctk.CTkOptionMenu(acts, variable=self.grid_count_var, values=["Auto", "2", "4", "6", "8", "10"], width=68, height=36, corner_radius=9, fg_color=CARD_ALT, button_color=BORDER).pack(side="left", padx=(0, 6))
         ctk.CTkButton(acts, text="Audio Only", height=36, width=94, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=FG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._audio_only_selected).pack(side="left", padx=(0, 6))
         dex_btn = ctk.CTkButton(acts, text="Android Dex", height=36, width=98, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=FG, command=self._launch_android_dex)
         dex_btn.pack(side="left", padx=(0, 6))
@@ -947,7 +949,12 @@ class MexxzBuggerApp(ctk.CTk):
         btn_dock.pack(side="left", padx=(0, 8))
         self.accent_buttons.append(btn_dock)
         ctk.CTkButton(bar, text="Pop Out", width=86, height=32, corner_radius=8, fg_color=CARD_ALT, hover_color=BORDER, command=self._popout_embedded_mirror).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(bar, text="Stop", width=72, height=32, corner_radius=8, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._stop_embedded_mirror).pack(side="left")
+        ctk.CTkButton(bar, text="Stop", width=72, height=32, corner_radius=8, fg_color="#3b1d24", hover_color="#5b2530", text_color="#fca5a5", command=self._stop_embedded_mirror).pack(side="left", padx=(0, 8))
+        self.fps_badge = ctk.CTkLabel(
+            bar, text="FPS: --", fg_color=CARD_ALT, corner_radius=8,
+            padx=10, pady=4, text_color=SUCCESS, font=ctk.CTkFont("Consolas", 11, "bold"),
+        )
+        self.fps_badge.pack(side="left")
         self.mirror_info_lbl = ctk.CTkLabel(bar, text="Zero-copy D3D11VA (scrcpy SDL3) docked inside app.", text_color=MUTED, font=ctk.CTkFont("Segoe UI", 11))
         self.mirror_info_lbl.pack(side="right")
 
@@ -1850,6 +1857,7 @@ class MexxzBuggerApp(ctk.CTk):
             cmd.append("--always-on-top")
         if self.borderless_var.get():
             cmd.append("--window-borderless")
+        cmd.append("--print-fps")
         if extra:
             cmd.extend(extra)
         return cmd
@@ -1872,12 +1880,34 @@ class MexxzBuggerApp(ctk.CTk):
         if not ready:
             messagebox.showinfo(APP_NAME, "No connected phones found.")
             return
+        sel_grid = self.grid_count_var.get()
+        limit = 10 if sel_grid == "Auto" else int(sel_grid)
+        targets = ready[:limit]
+        n = len(targets)
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight() - 60
-        cols = min(len(ready), 4)
-        w = max(320, sw // cols)
-        h = min(sh, int(w * 2.0))
-        for i, s in enumerate(ready):
-            self._launch_scrcpy(s, extra=[f"--window-x={i * w}", "--window-y=10", f"--window-width={w}", f"--window-height={h}"])
+
+        # Smart 1-row or 2-row grid supporting up to 10 phones simultaneously
+        if n <= 4:
+            cols, rows = max(1, n), 1
+        elif n <= 6:
+            cols, rows = 3, 2
+        elif n <= 8:
+            cols, rows = 4, 2
+        else:
+            cols, rows = 5, 2
+
+        w = max(240, sw // cols)
+        h = max(320, (sh - 20) // rows)
+        for i, s in enumerate(targets):
+            r, c = divmod(i, cols)
+            x = c * w
+            y = 10 + r * h
+            self._launch_scrcpy(
+                s,
+                extra=[f"--window-x={x}", f"--window-y={y}", f"--window-width={w}", f"--window-height={h}"],
+                title_suffix=f" [{i+1}/{n}]",
+            )
+        self._log(f"Tiled {n} phone(s) in {cols}×{rows} grid.")
 
     def _launch_scrcpy(self, serial: str, extra: list[str] | None = None, title_suffix: str = "") -> None:
         if not self.scrcpy_path:
@@ -1908,7 +1938,13 @@ class MexxzBuggerApp(ctk.CTk):
             return
         for line in proc.stdout:
             s = line.strip()
-            if s and any(k in s.upper() for k in ("ERROR", "WARN", "EXCEPTION", "DENIED", "FAILED")):
+            if not s:
+                continue
+            m_fps = re.search(r"(\d+(?:\.\d+)?)\s*fps", s, re.IGNORECASE)
+            if m_fps:
+                fps_val = f"{float(m_fps.group(1)):.0f}"
+                self._emit("fps", fps_val)
+            elif any(k in s.upper() for k in ("ERROR", "WARN", "EXCEPTION", "DENIED", "FAILED")):
                 self._log(f"[scrcpy:{serial[:10]}] {s[:180]}")
 
     # --------------------------------------------------------------- Apps --
@@ -2045,10 +2081,29 @@ class MexxzBuggerApp(ctk.CTk):
         except Exception as exc:
             self._log(f"Embedded mirror error: {exc}")
 
-    def _dock_hwnd_worker(self, title: str, proc: subprocess.Popen, label: str) -> None:
+    def _win32_user32(self):
         import ctypes
-        u32 = ctypes.windll.user32
-        hwnd = 0
+        from ctypes import wintypes
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u32.FindWindowW.restype = wintypes.HWND
+        u32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+        u32.SetParent.restype = wintypes.HWND
+        u32.MoveWindow.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.BOOL]
+        u32.MoveWindow.restype = wintypes.BOOL
+        return u32
+
+    def _dock_hwnd_worker(self, title: str, proc: subprocess.Popen, label: str) -> None:
+        try:
+            u32 = self._win32_user32()
+        except Exception as exc:
+            self._log(f"Win32 init error: {exc}")
+            return
+        hwnd = None
         for _ in range(80):  # up to ~8s
             if proc.poll() is not None or self.stop_event.is_set():
                 return
@@ -2061,22 +2116,28 @@ class MexxzBuggerApp(ctk.CTk):
             return
 
         def attach():
-            if not self.mirror_host.winfo_exists():
-                return
-            self.mirror_placeholder.place_forget()
-            parent_hwnd = self.mirror_host.winfo_id()
-            GWL_STYLE = -16
-            WS_CHILD = 0x40000000
-            WS_CAPTION = 0x00C00000
-            WS_THICKFRAME = 0x00040000
-            style = u32.GetWindowLongW(hwnd, GWL_STYLE)
-            style = (style & ~WS_CAPTION & ~WS_THICKFRAME) | WS_CHILD
-            u32.SetWindowLongW(hwnd, GWL_STYLE, style)
-            u32.SetParent(hwnd, parent_hwnd)
-            self.embedded_hwnd = hwnd
-            self._resize_embedded_mirror()
-            self.mirror_info_lbl.configure(text=f"Docked: {label} (D3D11VA)")
-            self._log(f"Embedded D3D11VA mirror active: {label}")
+            try:
+                if not self.mirror_host.winfo_exists():
+                    return
+                self.mirror_host.update_idletasks()
+                self.mirror_placeholder.place_forget()
+                parent_hwnd = int(self.mirror_host.winfo_id())
+                GWL_STYLE = -16
+                WS_CHILD = 0x40000000
+                WS_CAPTION = 0x00C00000
+                WS_THICKFRAME = 0x00040000
+                WS_POPUP = 0x80000000
+                style = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+                style = (style & ~WS_CAPTION & ~WS_THICKFRAME & ~WS_POPUP) | WS_CHILD
+                u32.SetWindowLongPtrW(hwnd, GWL_STYLE, style)
+                u32.SetParent(hwnd, parent_hwnd)
+                self.embedded_hwnd = int(hwnd)
+                self._resize_embedded_mirror()
+                self.mirror_info_lbl.configure(text=f"Docked: {label} (D3D11VA)")
+                self._log(f"Embedded D3D11VA mirror active: {label}")
+            except Exception as exc:
+                self._log(f"Dock failed (left floating): {exc}")
+                self.mirror_placeholder.place(relx=0.5, rely=0.5, anchor="center")
 
         self.after(0, attach)
 
@@ -2084,10 +2145,10 @@ class MexxzBuggerApp(ctk.CTk):
         if os.name != "nt" or not self.embedded_hwnd:
             return
         try:
-            import ctypes
-            w = max(200, self.mirror_host.winfo_width())
-            h = max(200, self.mirror_host.winfo_height())
-            ctypes.windll.user32.MoveWindow(self.embedded_hwnd, 0, 0, w, h, True)
+            u32 = self._win32_user32()
+            w = max(200, int(self.mirror_host.winfo_width()))
+            h = max(200, int(self.mirror_host.winfo_height()))
+            u32.MoveWindow(self.embedded_hwnd, 0, 0, w, h, True)
         except Exception:
             pass
 
@@ -2095,14 +2156,13 @@ class MexxzBuggerApp(ctk.CTk):
         if os.name != "nt" or not self.embedded_hwnd:
             return
         try:
-            import ctypes
-            u32 = ctypes.windll.user32
+            u32 = self._win32_user32()
             GWL_STYLE = -16
             WS_CHILD = 0x40000000
             WS_OVERLAPPEDWINDOW = 0x00CF0000
-            style = (u32.GetWindowLongW(self.embedded_hwnd, GWL_STYLE) & ~WS_CHILD) | WS_OVERLAPPEDWINDOW
-            u32.SetParent(self.embedded_hwnd, 0)
-            u32.SetWindowLongW(self.embedded_hwnd, GWL_STYLE, style)
+            style = (u32.GetWindowLongPtrW(self.embedded_hwnd, GWL_STYLE) & ~WS_CHILD) | WS_OVERLAPPEDWINDOW
+            u32.SetParent(self.embedded_hwnd, None)
+            u32.SetWindowLongPtrW(self.embedded_hwnd, GWL_STYLE, style)
             u32.MoveWindow(self.embedded_hwnd, 120, 80, 420, 860, True)
             self.embedded_hwnd = 0
             self.embedded_proc = None
@@ -2657,6 +2717,9 @@ class MexxzBuggerApp(ctk.CTk):
                 elif kind == "bridge":
                     btext, bcol = payload  # type: ignore[misc]
                     self.bridge_pill.configure(text=btext, text_color=bcol)
+                elif kind == "fps":
+                    if hasattr(self, "fps_badge"):
+                        self.fps_badge.configure(text=f"FPS: {payload}")
                 elif kind == "clipboard_set":
                     self.clipboard_clear()
                     self.clipboard_append(str(payload))
