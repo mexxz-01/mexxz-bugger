@@ -832,6 +832,19 @@ class MexxzBuggerApp(ctk.CTk):
         self.manual_code_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
         ctk.CTkButton(m_row, text="Pair", width=66, height=32, corner_radius=8, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._manual_pair).pack(side="left")
 
+        # Remote / Tailscale connect (second home / over internet)
+        ctk.CTkFrame(qr_card, fg_color=BORDER, height=1).pack(fill="x", padx=18, pady=6)
+        ctk.CTkLabel(qr_card, text="Remote / Tailscale (100.x.y.z:port)", font=ctk.CTkFont("Segoe UI", 10, "bold"), text_color=MUTED).pack(anchor="w", padx=18, pady=(0, 3))
+        t_row = ctk.CTkFrame(qr_card, fg_color="transparent")
+        t_row.pack(fill="x", padx=18, pady=(0, 10))
+        self.remote_addr_entry = ctk.CTkEntry(t_row, placeholder_text="100.x.y.z:5555", height=30, corner_radius=8, fg_color=CARD_ALT, border_color=BORDER)
+        last_remote = self.cache.get("global", {}).get("last_remote_addr", "")
+        if last_remote:
+            self.remote_addr_entry.insert(0, last_remote)
+        self.remote_addr_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        ctk.CTkButton(t_row, text="Go", width=44, height=30, corner_radius=8, fg_color=ACCENT_DARK, hover_color=ACCENT, font=ctk.CTkFont("Segoe UI", 11, "bold"), command=self._remote_connect_async).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(t_row, text="TS", width=36, height=30, corner_radius=8, fg_color=CARD_ALT, hover_color=BORDER, text_color=SUCCESS, font=ctk.CTkFont("Segoe UI", 10, "bold"), command=self._detect_tailscale_async).pack(side="left")
+
         # Right column: Devices + Profile
         right = ctk.CTkFrame(page, fg_color="transparent")
         right.grid(row=0, column=1, sticky="nsew")
@@ -1613,6 +1626,54 @@ class MexxzBuggerApp(ctk.CTk):
             messagebox.showwarning(APP_NAME, "Enter both IP:PORT and 6-digit pairing code.")
             return
         threading.Thread(target=self._pair_device, args=(addr, code, "manual"), daemon=True).start()
+
+    def _remote_connect_async(self) -> None:
+        addr = self.remote_addr_entry.get().strip()
+        if not addr:
+            messagebox.showinfo(APP_NAME, "Enter a Tailscale or remote IP (e.g. 100.x.y.z or 100.x.y.z:port).")
+            return
+        if ":" not in addr:
+            addr = f"{addr}:5555"
+        self.cache.setdefault("global", {})["last_remote_addr"] = addr
+        self._save_cache()
+        def work():
+            self._log(f"[Remote] Connecting to {addr}…")
+            rc, out = self._run_adb(["connect", addr], timeout=12)
+            self._log(f"[Remote] {out.strip() or f'exit {rc}'}")
+            self._refresh_devices()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _detect_tailscale_async(self) -> None:
+        def work():
+            ts = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+            if not Path(ts).is_file() and not shutil.which("tailscale"):
+                self._log("[Tailscale] Not installed. Install Tailscale on PC & phone with same account.")
+                return
+            try:
+                proc = subprocess.run([ts, "status", "--json"], capture_output=True, text=True, timeout=8, creationflags=CREATE_NO_WINDOW)
+                if proc.returncode != 0 or not proc.stdout:
+                    self._log("[Tailscale] Could not read status (is Tailscale signed in?).")
+                    return
+                data = json.loads(proc.stdout)
+                peers = (data.get("Peer") or {}).values()
+                found = 0
+                for peer in peers:
+                    if not peer.get("Online"):
+                        continue
+                    os_name = str(peer.get("OS", "")).lower()
+                    ips = [ip for ip in (peer.get("TailscaleIPs") or []) if ":" not in ip]
+                    if not ips:
+                        continue
+                    if "android" in os_name:
+                        ip = ips[0]
+                        found += 1
+                        self._log(f"[Tailscale] Found online Android: {peer.get('HostName', ip)} ({ip})")
+                        self._probe_target_ip(ip, label="Tailscale", force=True)
+                if found == 0:
+                    self._log("[Tailscale] No online Android peers found.")
+            except Exception as exc:
+                self._log(f"[Tailscale] Error: {exc}")
+        threading.Thread(target=work, daemon=True).start()
 
     def _poll_devices_loop(self) -> None:
         tick = 0
