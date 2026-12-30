@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import os
 import posixpath
 import queue
@@ -18,6 +19,7 @@ import threading
 import time
 import tkinter as tk
 import urllib.request
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -408,6 +410,7 @@ class MexxzBuggerApp(ctk.CTk):
         self._style_treeview()
         self._build_layout()
         self._show_page("connect")
+        self._build_hero_overlay()
         self._log_startup_info()
         self._generate_qr()
         self._start_tray_icon()
@@ -578,6 +581,19 @@ class MexxzBuggerApp(ctk.CTk):
 
         self.brand_sub_label = ctk.CTkLabel(sb, text=f"WIRELESS DEX SUITE  •  {APP_VERSION}", font=ctk.CTkFont("Segoe UI", 9, "bold"), text_color=ACCENT)
         self.brand_sub_label.pack(anchor="w", padx=18, pady=(0, 18))
+
+        ctk.CTkButton(
+            sb,
+            text="⌂  Home Screen",
+            anchor="w",
+            height=36,
+            corner_radius=10,
+            fg_color="transparent",
+            hover_color=CARD_ALT,
+            text_color=MUTED,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            command=self._show_hero_overlay,
+        ).pack(fill="x", padx=12, pady=(0, 6))
 
         nav_items = [
             ("connect", "⚡  Connect & QR"),
@@ -761,6 +777,178 @@ class MexxzBuggerApp(ctk.CTk):
             self.log_bar, height=130, fg_color=BG, text_color="#cbd5e1",
             font=ctk.CTkFont("Consolas", 10), corner_radius=8,
         )
+
+        # Clickable GitHub credit in sidebar bottom
+        ctk.CTkButton(
+            sb_bot,
+            text="GitHub  •  mexxz-01  ↗",
+            height=26,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=CARD_ALT,
+            text_color=MUTED,
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            command=lambda: webbrowser.open("https://github.com/mexxz-01"),
+        ).pack(fill="x", pady=(6, 0))
+
+    # -------------------------------------------------------- Hero Overlay --
+
+    def _build_hero_overlay(self) -> None:
+        self.hero_active = True
+        self.hero_phase = 0.0
+        self.hero_ripples: list[float] = []
+        self.hero_particles = [
+            [random.uniform(0.0, 1.0), random.uniform(0.0, 1.0), random.uniform(1.2, 3.4), random.uniform(-0.0007, 0.0007), random.uniform(-0.0014, -0.00035), random.uniform(0.0, 6.28)]
+            for _ in range(36)
+        ]
+
+        self.hero_frame = tk.Frame(self, bg="#0d0e11")
+        self.hero_frame.place(relx=0, rely=0, relwidth=1, relheight=1)
+
+        self.hero_canvas = tk.Canvas(self.hero_frame, bg="#0d0e11", highlightthickness=0, bd=0)
+        self.hero_canvas.pack(fill="both", expand=True)
+
+        # Top-left minimal branding
+        tl = tk.Frame(self.hero_frame, bg="#0d0e11")
+        tl.place(x=20, y=14)
+        self._hero_icon_tk = ctk.CTkImage(light_image=make_brand_icon(40), dark_image=make_brand_icon(40), size=(24, 24))
+        ctk.CTkLabel(tl, image=self._hero_icon_tk, text="").pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(tl, text="mexxz bugger", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color="#e2e8f0").pack(side="left")
+
+        # Top-right subtle pills (like screenshot)
+        tr = tk.Frame(self.hero_frame, bg="#0d0e11")
+        tr.place(relx=1.0, x=-18, y=14, anchor="ne")
+        ctk.CTkButton(tr, text="EN", width=40, height=28, corner_radius=8, fg_color="#1a1c22", hover_color="#262933", text_color="#cbd5e1", font=ctk.CTkFont("Segoe UI", 10, "bold"), command=self._hide_hero_overlay).pack(side="left", padx=3)
+        ctk.CTkButton(tr, text="📌", width=36, height=28, corner_radius=8, fg_color="#1a1c22", hover_color="#262933", text_color="#cbd5e1", command=self._toggle_hero_topmost).pack(side="left", padx=3)
+        ctk.CTkButton(tr, text="↻", width=36, height=28, corner_radius=8, fg_color="#1a1c22", hover_color="#262933", text_color="#22d3ee", command=lambda: self._check_update_async(manual=True)).pack(side="left", padx=3)
+
+        # Center glowing pill CTA button
+        self.hero_cta_btn = ctk.CTkButton(
+            self.hero_frame,
+            text="✦   Add New Device",
+            width=220,
+            height=48,
+            corner_radius=24,
+            fg_color="#d8dee9",
+            hover_color="#ffffff",
+            text_color="#0f172a",
+            border_width=2,
+            border_color="#ffffff",
+            font=ctk.CTkFont("Segoe UI", 14, "bold"),
+            command=self._on_hero_add_device,
+        )
+        self.hero_cta_btn.place(relx=0.5, rely=0.585, anchor="center")
+
+        # Bottom-center Powered by Android | Built by [GitHub] mexxz-01
+        bc = tk.Frame(self.hero_frame, bg="#0d0e11")
+        bc.place(relx=0.5, rely=1.0, y=-22, anchor="s")
+
+        pow_col = tk.Frame(bc, bg="#0d0e11")
+        pow_col.pack(side="left", padx=(0, 18))
+        tk.Label(pow_col, text="Powered by", bg="#0d0e11", fg="#94a3b8", font=("Segoe UI", 8)).pack(anchor="w")
+        tk.Label(pow_col, text="android  ●", bg="#0d0e11", fg="#3ddc84", font=("Segoe UI", 14, "bold")).pack(anchor="w")
+
+        tk.Frame(bc, bg="#334155", width=1, height=30).pack(side="left", padx=6)
+
+        tk.Label(bc, text="Built by", bg="#0d0e11", fg="#cbd5e1", font=("Segoe UI", 10)).pack(side="left", padx=(14, 10))
+        ctk.CTkButton(
+            bc,
+            text="  mexxz-01  ↗",
+            height=34,
+            corner_radius=17,
+            fg_color="#23262e",
+            hover_color="#323744",
+            border_width=1,
+            border_color="#3f4656",
+            text_color="#f8fafc",
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda: webbrowser.open("https://github.com/mexxz-01"),
+        ).pack(side="left")
+
+        # Bottom-right version + quick open workspace
+        br = tk.Frame(self.hero_frame, bg="#0d0e11")
+        br.place(relx=1.0, rely=1.0, x=-22, y=-22, anchor="se")
+        tk.Label(br, text=APP_VERSION.upper(), bg="#0d0e11", fg="#64748b", font=("Consolas", 9, "bold")).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(br, text="≡", width=34, height=30, corner_radius=10, fg_color="#1a1c22", hover_color="#262933", text_color="#cbd5e1", command=self._hide_hero_overlay).pack(side="left")
+
+        self.hero_frame.lift()
+        self._animate_hero_tick()
+
+    def _toggle_hero_topmost(self) -> None:
+        cur = bool(self.attributes("-topmost"))
+        self.attributes("-topmost", not cur)
+
+    def _show_hero_overlay(self) -> None:
+        self.hero_active = True
+        self.hero_frame.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.hero_frame.lift()
+        self._animate_hero_tick()
+
+    def _hide_hero_overlay(self) -> None:
+        self.hero_active = False
+        self.hero_frame.place_forget()
+        self._show_page("connect")
+
+    def _on_hero_add_device(self) -> None:
+        self.hero_ripples.append(1.0)
+        self.after(260, self._hide_hero_overlay)
+
+    def _animate_hero_tick(self) -> None:
+        if not self.hero_active or self.stop_event.is_set():
+            return
+        try:
+            c = self.hero_canvas
+            w = c.winfo_width()
+            h = c.winfo_height()
+            if w > 10 and h > 10:
+                c.delete("all")
+                self.hero_phase += 0.055
+                cx, cy = w * 0.5, h * 0.585
+
+                # 1) Subtle drifting ambient particles
+                for pt in self.hero_particles:
+                    pt[0] = (pt[0] + pt[3]) % 1.0
+                    pt[1] = (pt[1] + pt[4]) % 1.0
+                    twinkle = 0.5 + 0.5 * math.sin(self.hero_phase * 1.4 + pt[5])
+                    px, py = pt[0] * w, pt[1] * h
+                    r = pt[2] * (0.75 + 0.35 * twinkle)
+                    shade = int(28 + 45 * twinkle)
+                    col = f"#{shade:02x}{min(255, shade + 24):02x}{min(255, shade + 38):02x}"
+                    c.create_oval(px - r, py - r, px + r, py + r, fill=col, outline="")
+
+                # 2) Breathing soft halo rings around the Add New Device button
+                pulse = 0.5 + 0.5 * math.sin(self.hero_phase * 1.8)
+                for rx, ry, base_c in [
+                    (178 + pulse * 26, 56 + pulse * 14, "#151d26"),
+                    (150 + pulse * 18, 43 + pulse * 9, "#22303c"),
+                    (130 + pulse * 10, 34 + pulse * 5, "#42505d"),
+                    (118 + pulse * 4, 28 + pulse * 2, "#7b8794"),
+                ]:
+                    c.create_oval(cx - rx, cy - ry, cx + rx, cy + ry, fill=base_c, outline="")
+
+                # 3) Click ripple burst animation
+                next_ripples = []
+                for rp in self.hero_ripples:
+                    rad_x = 120 + rp * 26
+                    rad_y = 30 + rp * 18
+                    fade = max(0, 1.0 - rp / 16.0)
+                    val = int(40 + 180 * fade)
+                    col = f"#{min(255, val):02x}{min(255, val + 15):02x}{min(255, val + 25):02x}"
+                    c.create_oval(cx - rad_x, cy - rad_y, cx + rad_x, cy + rad_y, outline=col, width=max(1, int(3 * fade)))
+                    if rp < 15.0:
+                        next_ripples.append(rp + 1.6)
+                self.hero_ripples = next_ripples
+
+                # 4) Animated Hero Wordmark: MEXXZ  DeX
+                bob = math.sin(self.hero_phase * 1.1) * 3.5
+                ty = h * 0.455 + bob
+                c.create_text(cx - 108, ty + 2, text="MEXXZ", fill="#142934", font=("Segoe UI", 28, "bold"), anchor="e")
+                c.create_text(cx - 106, ty, text="MEXXZ", fill="#cbd5e1", font=("Segoe UI", 28, "bold"), anchor="e")
+                c.create_text(cx - 86, ty + 2, text="DeX", fill="#13333c", font=("Segoe UI", 56, "bold"), anchor="w")
+                c.create_text(cx - 88, ty, text="DeX", fill="#f8fafc", font=("Segoe UI", 56, "bold"), anchor="w")
+        except Exception:
+            pass
+        self.after(30, self._animate_hero_tick)
 
     def _show_page(self, key: str) -> None:
         titles = {
