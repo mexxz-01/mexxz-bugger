@@ -41,6 +41,14 @@ CONNECT_SERVICE_TYPE = "_adb-tls-connect._tcp.local."
 BRIDGE_PORT = 3899
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
+ACCENT_THEMES = {
+    "Cyan": ("#06b6d4", "#22d3ee", "#0891b2"),
+    "Emerald": ("#10b981", "#34d399", "#059669"),
+    "Violet": ("#8b5cf6", "#a78bfa", "#7c3aed"),
+    "Amber": ("#f59e0b", "#fbbf24", "#d97706"),
+    "Rose": ("#f43f5e", "#fb7185", "#e11d48"),
+}
+
 BG = "#070b14"
 SIDEBAR = "#0b101d"
 CARD = "#0f1625"
@@ -317,6 +325,8 @@ class MexxzBuggerApp(ctk.CTk):
         self.pairing_in_flight: set[str] = set()
         self.auto_mirrored: set[str] = set()
         self.known_devices: dict[str, dict[str, str]] = {}
+        self.prev_cpu_sample: dict[str, tuple[int, int]] = {}
+        self.overheat_warned: set[str] = set()
         self.active_mirrors: dict[str, subprocess.Popen] = {}
         self.watchdog_targets: set[str] = set()
         self.installed_apps: list[str] = []
@@ -342,6 +352,16 @@ class MexxzBuggerApp(ctk.CTk):
         self.tray_icon = None
 
         g = self.cache.get("global", {})
+        saved_theme = g.get("theme", "Cyan")
+        if saved_theme not in ACCENT_THEMES:
+            saved_theme = "Cyan"
+        self.theme_var = ctk.StringVar(value=saved_theme)
+        self._set_accent_globals(saved_theme)
+        self.accent_buttons: list[ctk.CTkButton] = []
+        self.accent_checkboxes: list[ctk.CTkCheckBox] = []
+        self.accent_sliders: list[ctk.CTkSlider] = []
+        self.current_page_key = "connect"
+
         self.auto_mirror_var = ctk.BooleanVar(value=g.get("auto_mirror", True))
         self.auto_companion_var = ctk.BooleanVar(value=g.get("auto_companion", True))
         self.auto_reconnect_var = ctk.BooleanVar(value=g.get("auto_reconnect", True))
@@ -407,9 +427,44 @@ class MexxzBuggerApp(ctk.CTk):
                 pass
         return data
 
+    def _set_accent_globals(self, name: str) -> None:
+        global ACCENT, ACCENT_BRIGHT, ACCENT_DARK
+        ACCENT, ACCENT_BRIGHT, ACCENT_DARK = ACCENT_THEMES.get(name, ACCENT_THEMES["Cyan"])
+
+    def _apply_theme(self, name: str) -> None:
+        if name not in ACCENT_THEMES:
+            return
+        self._set_accent_globals(name)
+        self._style_treeview()
+        if hasattr(self, "brand_sub_label"):
+            self.brand_sub_label.configure(text_color=ACCENT)
+        if hasattr(self, "status_badge"):
+            cur_text = self.status_badge.cget("text")
+            if "Waiting" in cur_text:
+                self.status_badge.configure(text_color=ACCENT_BRIGHT)
+        for btn in self.accent_buttons:
+            try:
+                btn.configure(fg_color=ACCENT, hover_color=ACCENT_BRIGHT)
+            except Exception:
+                pass
+        for cb in self.accent_checkboxes:
+            try:
+                cb.configure(fg_color=ACCENT, hover_color=ACCENT_BRIGHT)
+            except Exception:
+                pass
+        for sl in self.accent_sliders:
+            try:
+                sl.configure(progress_color=ACCENT, button_color=ACCENT_BRIGHT)
+            except Exception:
+                pass
+        self._show_page(self.current_page_key)
+        self._filter_apps()
+        self._save_cache()
+
     def _save_cache(self) -> None:
         prof = self._current_profile()
         self.cache["global"] = {
+            "theme": self.theme_var.get(),
             "auto_mirror": self.auto_mirror_var.get(),
             "auto_companion": self.auto_companion_var.get(),
             "auto_reconnect": self.auto_reconnect_var.get(),
@@ -508,7 +563,8 @@ class MexxzBuggerApp(ctk.CTk):
         ctk.CTkLabel(brand_row, image=icon_img, text="").pack(side="left", padx=(0, 8))
         ctk.CTkLabel(brand_row, text=APP_NAME, font=ctk.CTkFont("Segoe UI", 17, "bold"), text_color=FG).pack(side="left")
 
-        ctk.CTkLabel(sb, text="WIRELESS DEX SUITE  •  v2.0", font=ctk.CTkFont("Segoe UI", 9, "bold"), text_color=ACCENT).pack(anchor="w", padx=18, pady=(0, 18))
+        self.brand_sub_label = ctk.CTkLabel(sb, text="WIRELESS DEX SUITE  •  v2.1", font=ctk.CTkFont("Segoe UI", 9, "bold"), text_color=ACCENT)
+        self.brand_sub_label.pack(anchor="w", padx=18, pady=(0, 18))
 
         nav_items = [
             ("connect", "⚡  Connect & QR"),
@@ -572,6 +628,22 @@ class MexxzBuggerApp(ctk.CTk):
             font=ctk.CTkFont("Consolas", 10),
         )
         self.bridge_pill.pack(fill="x", pady=(0, 8))
+
+        theme_row = ctk.CTkFrame(sb_bot, fg_color="transparent")
+        theme_row.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(theme_row, text="Theme", font=ctk.CTkFont("Segoe UI", 10, "bold"), text_color=MUTED).pack(side="left", padx=(2, 6))
+        ctk.CTkOptionMenu(
+            theme_row,
+            variable=self.theme_var,
+            values=list(ACCENT_THEMES.keys()),
+            width=116,
+            height=26,
+            corner_radius=7,
+            fg_color=CARD_ALT,
+            button_color=BORDER,
+            font=ctk.CTkFont("Segoe UI", 11),
+            command=self._apply_theme,
+        ).pack(side="right", fill="x", expand=True)
 
         ctk.CTkButton(
             sb_bot,
@@ -672,6 +744,7 @@ class MexxzBuggerApp(ctk.CTk):
             "controls": "Controls, Volume & Camera",
             "shell": "ADB Shell & Logcat",
         }
+        self.current_page_key = key
         self.page_title.configure(text=titles[key])
         for k, frame in self.pages.items():
             if k == key:
@@ -753,17 +826,20 @@ class MexxzBuggerApp(ctk.CTk):
         tree_wrap.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         self.tree = ttk.Treeview(
             tree_wrap,
-            columns=("model", "serial", "battery", "ip", "status"),
+            columns=("model", "serial", "battery", "temp", "ram", "cpu", "ip", "status"),
             show="headings",
             selectmode="browse",
             style="Dark.Treeview",
         )
         for col, text, w, anchor in [
-            ("model", "Phone", 160, "w"),
-            ("serial", "Connection", 190, "w"),
-            ("battery", "Battery", 78, "center"),
-            ("ip", "Wi-Fi IP", 108, "center"),
-            ("status", "State", 65, "center"),
+            ("model", "Phone", 132, "w"),
+            ("serial", "Connection", 142, "w"),
+            ("battery", "Bat", 58, "center"),
+            ("temp", "Temp", 58, "center"),
+            ("ram", "RAM Free", 70, "center"),
+            ("cpu", "CPU", 52, "center"),
+            ("ip", "Wi-Fi IP", 96, "center"),
+            ("status", "State", 56, "center"),
         ]:
             self.tree.heading(col, text=text)
             self.tree.column(col, width=w, anchor=anchor)
@@ -772,7 +848,9 @@ class MexxzBuggerApp(ctk.CTk):
 
         acts = ctk.CTkFrame(dev_card, fg_color="transparent")
         acts.pack(fill="x", padx=16, pady=(0, 14))
-        ctk.CTkButton(acts, text="Mirror Screen", height=36, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._mirror_selected).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        btn_mirror = ctk.CTkButton(acts, text="Mirror Screen", height=36, corner_radius=9, fg_color=ACCENT, hover_color=ACCENT_BRIGHT, text_color=BG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._mirror_selected)
+        btn_mirror.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.accent_buttons.append(btn_mirror)
         ctk.CTkButton(acts, text="Tile All", height=36, width=82, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=ACCENT_BRIGHT, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._tile_mirror_all).pack(side="left", padx=(0, 6))
         ctk.CTkButton(acts, text="Audio Only", height=36, width=94, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=FG, font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._audio_only_selected).pack(side="left", padx=(0, 6))
         dex_btn = ctk.CTkButton(acts, text="Android Dex", height=36, width=98, corner_radius=9, fg_color=CARD_ALT, hover_color=BORDER, text_color=FG, command=self._launch_android_dex)
@@ -815,12 +893,14 @@ class MexxzBuggerApp(ctk.CTk):
             ("Tray", self.hide_to_tray_var),
         ]
         for text, var in switches:
-            ctk.CTkCheckBox(
+            cb = ctk.CTkCheckBox(
                 r2, text=text, variable=var, command=self._save_cache,
                 checkbox_width=18, checkbox_height=18, corner_radius=5,
                 fg_color=ACCENT, hover_color=ACCENT_BRIGHT,
                 font=ctk.CTkFont("Segoe UI", 11), text_color=FG,
-            ).pack(side="left", padx=(0, 10))
+            )
+            cb.pack(side="left", padx=(0, 10))
+            self.accent_checkboxes.append(cb)
 
         return page
 
@@ -983,6 +1063,7 @@ class MexxzBuggerApp(ctk.CTk):
             )
             sl.set(7)
             sl.pack(side="left", fill="x", expand=True, padx=6)
+            self.accent_sliders.append(sl)
         ctk.CTkFrame(c1, fg_color="transparent", height=8).pack()
 
         c2 = ctk.CTkFrame(page, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
@@ -1477,6 +1558,9 @@ class MexxzBuggerApp(ctk.CTk):
             prev = self.known_devices.get(serial, {})
             model = prev.get("model") or self._lookup_cached_model(serial)
             battery = prev.get("battery", "—")
+            temp = prev.get("temp", "—")
+            ram = prev.get("ram", "—")
+            cpu = prev.get("cpu", "—")
             ip = prev.get("ip", "")
             if state == "device":
                 if not model:
@@ -1484,12 +1568,21 @@ class MexxzBuggerApp(ctk.CTk):
                 if fetch_stats or not ip:
                     ip = self._get_device_ip(serial) or ip
                 if fetch_stats or battery == "—":
-                    battery = self._get_device_battery(serial)
+                    battery, temp, ram, cpu = self._get_device_telemetry(serial)
                 entry = cache_devs.get(serial, {})
                 if entry.get("model") != model or entry.get("ip") != ip:
                     cache_devs[serial] = {"model": model, "ip": ip, "last_seen": int(time.time())}
                     changed = True
-            devices[serial] = {"serial": serial, "state": state, "model": model or "Android Phone", "battery": battery, "ip": ip or "—"}
+            devices[serial] = {
+                "serial": serial,
+                "state": state,
+                "model": model or "Android Phone",
+                "battery": battery,
+                "temp": temp,
+                "ram": ram,
+                "cpu": cpu,
+                "ip": ip or "—",
+            }
 
         if changed:
             self._save_cache()
@@ -1526,6 +1619,9 @@ class MexxzBuggerApp(ctk.CTk):
                 "state": "offline",
                 "model": s_model,
                 "battery": "—",
+                "temp": "—",
+                "ram": "—",
+                "cpu": "—",
                 "ip": s_ip,
             }
 
@@ -1557,13 +1653,55 @@ class MexxzBuggerApp(ctk.CTk):
             return f"{brand.capitalize()} {model}"
         return model or brand or "Android Phone"
 
-    def _get_device_battery(self, serial: str) -> str:
-        rc, out = self._run_adb(["-s", serial, "shell", "dumpsys", "battery"], timeout=5)
-        if rc != 0:
-            return "—"
-        m = re.search(r"level:\s*(\d+)", out)
+    def _get_device_telemetry(self, serial: str) -> tuple[str, str, str, str]:
+        """Fetch Battery %, Temp (°C), Free RAM (GB), and live CPU % in one ADB shell call."""
+        cmd = (
+            'dumpsys battery | grep -E "level:|temperature:|powered:"; '
+            'echo "---MEM---"; '
+            'grep -E "MemTotal|MemAvailable" /proc/meminfo; '
+            'echo "---CPU---"; '
+            'head -n 1 /proc/stat'
+        )
+        rc, out = self._run_adb(["-s", serial, "shell", cmd], timeout=6)
+        if rc != 0 or not out:
+            return "—", "—", "—", "—"
+
+        bat_s, temp_s, ram_s, cpu_s = "—", "—", "—", "—"
+        m_lvl = re.search(r"level:\s*(\d+)", out)
         ac = re.search(r"(AC|USB|Wireless)\s+powered:\s*true", out)
-        return f"{m.group(1)}%{' ⚡' if ac else ''}" if m else "—"
+        if m_lvl:
+            bat_s = f"{m_lvl.group(1)}%{'⚡' if ac else ''}"
+
+        m_tmp = re.search(r"temperature:\s*(\d+)", out)
+        if m_tmp:
+            temp_c = int(m_tmp.group(1)) / 10.0
+            temp_s = f"{temp_c:.1f}°C"
+            if temp_c >= 42.0 and serial not in self.overheat_warned:
+                self.overheat_warned.add(serial)
+                self._log(f"WARN: {serial} battery temp high ({temp_s})!")
+            elif temp_c < 40.0:
+                self.overheat_warned.discard(serial)
+
+        m_avail = re.search(r"MemAvailable:\s*(\d+)\s*kB", out)
+        if m_avail:
+            avail_gb = int(m_avail.group(1)) / (1024 * 1024)
+            ram_s = f"{avail_gb:.1f}G"
+
+        m_cpu = re.search(r"^cpu\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*(\d*)\s*(\d*)\s*(\d*)", out, re.MULTILINE)
+        if m_cpu:
+            nums = [int(x) if x else 0 for x in m_cpu.groups()]
+            idle = nums[3] + nums[4]
+            total = sum(nums)
+            prev = self.prev_cpu_sample.get(serial)
+            self.prev_cpu_sample[serial] = (idle, total)
+            if prev:
+                d_idle = idle - prev[0]
+                d_total = total - prev[1]
+                if d_total > 0:
+                    pct = max(0, min(100, int(round(100.0 * (1.0 - d_idle / d_total)))))
+                    cpu_s = f"{pct}%"
+
+        return bat_s, temp_s, ram_s, cpu_s
 
     def _get_device_ip(self, serial: str) -> str:
         if ":" in serial:
@@ -2169,7 +2307,19 @@ class MexxzBuggerApp(ctk.CTk):
         for i in self.tree.get_children():
             self.tree.delete(i)
         for serial, info in devices.items():
-            iid = self.tree.insert("", "end", values=(info["model"], serial, info["battery"], info["ip"], info["state"]))
+            iid = self.tree.insert(
+                "", "end",
+                values=(
+                    info["model"],
+                    serial,
+                    info.get("battery", "—"),
+                    info.get("temp", "—"),
+                    info.get("ram", "—"),
+                    info.get("cpu", "—"),
+                    info.get("ip", "—"),
+                    info["state"],
+                ),
+            )
             if serial in sel_serials:
                 self.tree.selection_add(iid)
 
