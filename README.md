@@ -4,7 +4,7 @@
   <p><strong>Wireless Android QR Pairing, DeX Virtual Display Launcher &amp; Live Companion Bridge for Windows</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v2.2.0-06b6d4?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v2.3.0-06b6d4?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0f172a?style=for-the-badge&logo=windows" alt="Windows" />
     <img src="https://img.shields.io/badge/android-8.0%20--%2017-10b981?style=for-the-badge&logo=android" alt="Android" />
     <img src="https://img.shields.io/badge/license-MIT-64748b?style=for-the-badge" alt="MIT License" />

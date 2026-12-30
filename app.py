@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -35,6 +36,8 @@ except Exception:
 # ---------------------------------------------------------------------------
 
 APP_NAME = "mexxz bugger"
+APP_VERSION = "v2.3.0"
+GITHUB_REPO = "mexxz-01/mexxz-bugger"
 DEFAULT_DEX_DIR = Path(r"Z:\Android_Dex_Windows")
 PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp.local."
 CONNECT_SERVICE_TYPE = "_adb-tls-connect._tcp.local."
@@ -572,7 +575,7 @@ class MexxzBuggerApp(ctk.CTk):
         ctk.CTkLabel(brand_row, image=icon_img, text="").pack(side="left", padx=(0, 8))
         ctk.CTkLabel(brand_row, text=APP_NAME, font=ctk.CTkFont("Segoe UI", 17, "bold"), text_color=FG).pack(side="left")
 
-        self.brand_sub_label = ctk.CTkLabel(sb, text="WIRELESS DEX SUITE  •  v2.1", font=ctk.CTkFont("Segoe UI", 9, "bold"), text_color=ACCENT)
+        self.brand_sub_label = ctk.CTkLabel(sb, text=f"WIRELESS DEX SUITE  •  {APP_VERSION}", font=ctk.CTkFont("Segoe UI", 9, "bold"), text_color=ACCENT)
         self.brand_sub_label.pack(anchor="w", padx=18, pady=(0, 18))
 
         nav_items = [
@@ -654,6 +657,18 @@ class MexxzBuggerApp(ctk.CTk):
             font=ctk.CTkFont("Segoe UI", 11),
             command=self._apply_theme,
         ).pack(side="right", fill="x", expand=True)
+
+        ctk.CTkButton(
+            sb_bot,
+            text="Check Update",
+            height=30,
+            corner_radius=8,
+            fg_color=CARD_ALT,
+            hover_color=BORDER,
+            text_color=SUCCESS,
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=lambda: self._check_update_async(manual=True),
+        ).pack(fill="x", pady=(0, 6))
 
         ctk.CTkButton(
             sb_bot,
@@ -1250,7 +1265,7 @@ class MexxzBuggerApp(ctk.CTk):
     # ------------------------------------------------------------------ QR --
 
     def _generate_qr(self) -> None:
-        self.service_name = f"studio-{random_token(10)}"
+        self.service_name = f"mexxz-{''.join(random.choices(string.digits, k=8))}"
         self.password = random_token(8)
         self.qr_payload = f"WIFI:T:ADB;S:{self.service_name};P:{self.password};;"
 
@@ -1301,6 +1316,7 @@ class MexxzBuggerApp(ctk.CTk):
         threading.Thread(target=self._poll_devices_loop, daemon=True).start()
         threading.Thread(target=self._poll_adb_mdns_loop, daemon=True).start()
         threading.Thread(target=self._hotspot_watcher_loop, daemon=True).start()
+        threading.Thread(target=lambda: self._check_update_async(manual=False), daemon=True).start()
 
     def _start_bridge_server(self) -> None:
         """TCP JSON-lines server for com.mexxz.bugger companion app over `adb reverse tcp:3899`."""
@@ -2563,6 +2579,47 @@ class MexxzBuggerApp(ctk.CTk):
             rc, out = self._run_adb(["-s", s, "shell", cmd], timeout=20)
             self._emit("shell", f"$ {cmd}\n{out.strip() or f'(exit {rc})'}\n\n")
         threading.Thread(target=work, daemon=True).start()
+
+    def _check_update_async(self, manual: bool = False) -> None:
+        def parse_ver(tag: str) -> tuple[int, ...]:
+            nums = re.findall(r"\d+", tag or "")
+            return tuple(int(n) for n in nums) if nums else (0,)
+
+        def work():
+            try:
+                url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+                req = urllib.request.Request(url, headers={"User-Agent": "mexxz-bugger-updater"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                latest = str(data.get("tag_name", "")).strip()
+                if not latest:
+                    if manual:
+                        self._log("Update check: no release found.")
+                    return
+                if parse_ver(latest) > parse_ver(APP_VERSION):
+                    self._log(f"Update available: {latest} (current {APP_VERSION})")
+                    self.after(0, lambda: self._prompt_update(latest, str(data.get("html_url", ""))))
+                else:
+                    if manual:
+                        self._log(f"Up to date ({APP_VERSION}).")
+                        self.after(0, lambda: messagebox.showinfo(APP_NAME, f"You are on the latest version ({APP_VERSION})."))
+            except Exception as exc:
+                if manual:
+                    self._log(f"Update check failed: {exc}")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _prompt_update(self, latest_tag: str, release_url: str) -> None:
+        res = messagebox.askyesno(
+            f"{APP_NAME} Update",
+            f"New version {latest_tag} is available on GitHub (current: {APP_VERSION}).\n\nOpen the one-line GUI updater now?",
+        )
+        if res:
+            try:
+                ps_cmd = f"irm https://raw.githubusercontent.com/{GITHUB_REPO}/main/install.ps1 | iex"
+                subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd])
+            except Exception:
+                if release_url:
+                    os.startfile(release_url)
 
     def _check_firewall_async(self) -> None:
         def work():

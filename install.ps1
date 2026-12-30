@@ -11,7 +11,13 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $AppName     = "mexxz bugger"
-$Version     = "v2.2.0"
+$Version     = "latest"
+try {
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mexxz-01/mexxz-bugger/releases/latest" -Headers @{ "User-Agent" = "mexxz-bugger-installer" } -TimeoutSec 8
+    if ($rel.tag_name) { $Version = $rel.tag_name }
+} catch {
+    $Version = "v2.3.0"
+}
 $InstallDir  = Join-Path $env:LOCALAPPDATA "mexxz bugger"
 $ExePath     = Join-Path $InstallDir "mexxz_bugger.exe"
 $UninstPath  = Join-Path $InstallDir "uninstall.ps1"
